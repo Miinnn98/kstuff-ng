@@ -450,9 +450,10 @@ static void synthesize_devkit_dispatch_window(
     memcpy(window + MSGBUF_NEW_TABLE_SNAPSHOT_PREFIX, hook, sizeof(hook));
 }
 
-static int msgbuf_install(void *context,
-                           const struct fpkg_bootstrap_record *records,
-                           uint32_t count) {
+/* Without `stopped`, a failed worker check is reported to the user here. */
+static int msgbuf_run(void *context,
+                      const struct fpkg_bootstrap_record *records,
+                      uint32_t count, struct fpkg_bootstrap_result *stopped) {
     const struct fpkg_msgbuf_address_profile *profile = context;
     if (!profile || !records ||
         count != FPKG_BOOTSTRAP_RECORD_COUNT)
@@ -603,6 +604,10 @@ static int msgbuf_install(void *context,
         const int completed = outcome.restored;
         if (!fpkg_bootstrap_result_valid(&outcome, count,
                 FPKG_BOOTSTRAP_MSGBUF_TABLE)) {
+            if (stopped) {
+                *stopped = outcome;
+                goto out;
+            }
             const char *fault = reply.status == 2 ? "invalid record VA" :
                                 reply.status == 7 ? "stage-1 VA translation" :
                                 reply.status == 10 ? "stage-3 write translation" :
@@ -641,7 +646,20 @@ static int msgbuf_install(void *context,
 out:
     free(deci_payload);
     free(blob);
+    /* As in run_install_locked, which does not see the failure of a key hook
+     * run: after a critical notification the A53 state is uncertain. */
+    if (stopped && result != FPKG_PATCH_SUCCESS &&
+        fpkg_has_critical_notification()) {
+        memset(stopped, 0, sizeof(*stopped));
+        result = FPKG_PATCH_REBOOT_REQUIRED;
+    }
     return result;
+}
+
+static int msgbuf_install(void *context,
+                          const struct fpkg_bootstrap_record *records,
+                          uint32_t count) {
+    return msgbuf_run(context, records, count, NULL);
 }
 
 int fpkg_msgbuf_enable(struct fpkg_patch_transport *transport,
@@ -656,6 +674,7 @@ int fpkg_msgbuf_enable(struct fpkg_patch_transport *transport,
         return -1;
     transport->context = (void *)profile;
     transport->install_bootstrap = msgbuf_install;
+    transport->run_bootstrap = msgbuf_run;
     transport->bootstrap_write_backend = 0;
     return 0;
 }
