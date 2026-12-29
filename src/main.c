@@ -281,6 +281,31 @@ int patch_app_db(void);
 
 int sceKernelSetProcessName(const char *name);
 
+static void* fpkg_license_repair_thread(void* arg)
+{
+    (void)arg;
+    unsigned licenses = fpkg_license_repair();
+    klog_printf("kstuff-ng: license: %u added\n", licenses);
+    if(licenses)
+        notify("Restored %u missing FPKG license%s. Locked DLC should work now.",
+               licenses, licenses == 1 ? "" : "s");
+    return 0;
+}
+
+static void start_fpkg_license_repair_async(void)
+{
+    pthread_t td;
+    int rc = pthread_create(&td, 0, fpkg_license_repair_thread, 0);
+    if(rc == 0)
+    {
+        pthread_detach(td);
+        klog_printf("kstuff-ng: license: repair started in background\n");
+        return;
+    }
+    klog_printf("kstuff-ng: license: pthread_create failed (%d), running inline\n", rc);
+    fpkg_license_repair_thread(0);
+}
+
 int main(void)
 {
     sceKernelSetProcessName("kstuff.elf");
@@ -336,16 +361,6 @@ int main(void)
         klog_printf("kstuff-ng: patch_app_db -> %d\n", db_rv);
     }
 
-    if(fpkg_supported)
-    {
-        unsigned licenses = fpkg_license_repair();
-        klog_printf("kstuff-ng: license: %u added\n", licenses);
-        load_stamp("license repair");
-        if(licenses)
-            notify("Restored %u missing FPKG license%s. Locked DLC should work now.",
-                   licenses, licenses == 1 ? "" : "s");
-    }
-
     klog_printf("kstuff-ng: main tid=%lu\n", (unsigned long)pthread_self());
     klog_printf("kstuff-ng: starting shellui patch watcher\n");
     int shellui_rv = start_shellui_patch_thread(fpkg_supported);
@@ -358,6 +373,7 @@ int main(void)
         klog_printf("kstuff-ng: starting FPKG power monitor (async initial install)\n");
         fpkg_monitor_rv = fpkg_manager_start_power_monitor();
         klog_printf("kstuff-ng: fpkg_manager_start_power_monitor -> %d\n", fpkg_monitor_rv);
+        start_fpkg_license_repair_async();
     }
 
     if(fpkg_monitor_rv)

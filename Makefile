@@ -108,7 +108,7 @@ LDLIBS := -lkernel \
 all: kstuff.elf
 
 kstuff.elf: $(OBJS) $(FREESTANDING) $(FPKG_EMBED_OBJ) $(FPKG_WRITE_OBJ) $(FPKG_ALIAS_OBJ) $(FPKG_KEY_HOOK_OBJ) Makefile
-	$(CC) -o $@ $(OBJS) $(FREESTANDING) $(FPKG_EMBED_OBJ) $(FPKG_WRITE_OBJ) $(FPKG_ALIAS_OBJ) $(FPKG_KEY_HOOK_OBJ) $(BEARSSL_LIB) $(LDLIBS) -Wl,-s
+	$(CC) -o $@ $(OBJS) $(FREESTANDING) $(FPKG_EMBED_OBJ) $(FPKG_WRITE_OBJ) $(FPKG_ALIAS_OBJ) $(FPKG_KEY_HOOK_OBJ) $(BEARSSL_PS5_OBJS) $(LDLIBS) -Wl,-s
 
 %.o: %.c $(BUILD_CONFIG)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
@@ -207,10 +207,30 @@ modules:
 	test -f "$(BEARSSL_SENTINEL)" && test -f "$(ISAL_SENTINEL)"
 
 BEARSSL_LIB := $(BEARSSL)/build/libbearssl.a
-kstuff.elf: $(BEARSSL_LIB)
+BEARSSL_PS5_DIR := build/bearssl-ps5
+BEARSSL_PS5_REL := hash/sha2small.c \
+                   symcipher/aes_ct64.c \
+                   symcipher/aes_ct64_dec.c \
+                   symcipher/aes_ct64_cbcdec.c \
+                   codec/dec32be.c \
+                   codec/enc32be.c \
+                   codec/dec32le.c \
+                   codec/enc32le.c
+BEARSSL_PS5_OBJS := $(patsubst %.c,$(BEARSSL_PS5_DIR)/%.o,$(BEARSSL_PS5_REL))
+kstuff.elf: $(BEARSSL_PS5_OBJS)
 # private: otherwise $(BUILD_CONFIG) could record this flag and force a rebuild.
 src/fpkg/fpkg_license.o: private CPPFLAGS += -iquote $(MODULE)
 src/fpkg/fpkg_license.o: | modules
+
+$(BEARSSL_PS5_DIR)/%.o: $(BEARSSL)/src/%.c $(BUILD_CONFIG) | modules
+	@mkdir -p "$(dir $@)"
+	$(CC) -Os -fPIC -ffunction-sections -fdata-sections -fvisibility=hidden \
+	  -I"$(BEARSSL)/src" -I"$(BEARSSL)/inc" -c -o "$@" "$<"
+
+# These prerequisites may not exist when make first reads a fresh checkout.
+$(addprefix $(BEARSSL)/src/,$(BEARSSL_PS5_REL)): | modules
+	@test -f "$@" || { echo "Missing submodule source: $@" >&2; exit 1; }
+
 BEARSSL_CC  := $(HOSTCC) -nostdlib -nostdinc -isystem $(BSD_HDRS) -O3 -march=znver2 -g \
                 -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -fvisibility=hidden \
                 -include "$(abspath $(MODULE)/overrides.h)"
@@ -314,7 +334,7 @@ clean:
 	rm -f src/kelf src/kelf.o src/kelf_notf src/kelf_notf.o src/core/shellcore_hooks/fpkg_mount.bin src/core/shellcore_hooks/fpkg_resume.bin src/structs.inc
 	rm -f src/uelf/uelf src/uelf/uelf.bin src/uelf/crt.o
 	rm -f $(BUILD_CONFIG)
-	rm -rf $(FPKG_BUILD)
+	rm -rf $(FPKG_BUILD) $(BEARSSL_PS5_DIR)
 	rm -rf $(ISAL_OBJDIR) $(ISAL_LIB)
 	rm -rf $(BEARSSL)/build/obj $(BEARSSL_LIB)
 

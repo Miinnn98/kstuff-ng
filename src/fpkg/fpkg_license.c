@@ -85,6 +85,8 @@ static int read_at(int fd, uint64_t offset, void* out, size_t size)
     for(size_t done = 0; done < size;)
     {
         ssize_t got = pread(fd, (uint8_t*)out + done, size - done, (off_t)(offset + done));
+        if(got < 0 && errno == EINTR)
+            continue;
         if(got <= 0)
             return -1;
         done += (size_t)got;
@@ -220,6 +222,8 @@ static int write_file(const char* path, const struct buffer* content)
     while(done < content->size)
     {
         ssize_t put = write(fd, content->data + done, content->size - done);
+        if(put < 0 && errno == EINTR)
+            continue;
         if(put <= 0)
             break;
         done += (size_t)put;
@@ -247,6 +251,14 @@ static void header_init(struct buffer* file, size_t size, const char* magic,
     memcpy(file->data, magic, 4);
     memcpy(file->data + service_offset, content_id, SERVICE_SIZE);
     file->size = size;
+}
+
+static uint32_t index_entry_count(const struct buffer* index)
+{
+    uint32_t count = 0;
+    if(index->size >= INDEX_HEADER_SIZE)
+        memcpy(&count, index->data + 4, sizeof(count));
+    return count;
 }
 
 static int index_valid(const struct buffer* index, const char* content_id)
@@ -302,8 +314,10 @@ static int repair_package(const char* path)
     if(package_open(&pkg, path))
         return 0;
     const char* label = pkg.content_id + LABEL_OFFSET;
-    snprintf(index_path, sizeof(index_path), LICENSE_DIR "/fake%.*s.idx", SERVICE_SIZE, pkg.content_id);
-    snprintf(store_path, sizeof(store_path), LICENSE_DIR "/fake%.*s.rif", SERVICE_SIZE, pkg.content_id);
+    const int ni = snprintf(index_path, sizeof(index_path), LICENSE_DIR "/fake%.*s.idx", SERVICE_SIZE, pkg.content_id);
+    const int ns = snprintf(store_path, sizeof(store_path), LICENSE_DIR "/fake%.*s.rif", SERVICE_SIZE, pkg.content_id);
+    if(ni < 0 || (size_t)ni >= sizeof(index_path) || ns < 0 || (size_t)ns >= sizeof(store_path))
+        goto out;
 
     const int index_error = read_file(index_path, index_max, INDEX_ENTRY_SIZE, &index);
     const int index_usable = !index_error && index_valid(&index, pkg.content_id);
@@ -324,10 +338,12 @@ static int repair_package(const char* path)
         header_init(&store, RIF_SIZE, "rifa", SERVICE_FIELD_STORE, pkg.content_id);
     }
     else if(!index_usable
+         || index_entry_count(&index) >= INDEX_MAX_ENTRIES
          || read_file(store_path, store_max, RIF_SIZE, &store)
-         || !store_valid(&store, pkg.content_id))
+         || !store_valid(&store, pkg.content_id)
+         || store.size >= store_max)
     {
-        klog_printf("kstuff-ng: license: %s has no license, but the %.*s license files are unreadable; left alone\n",
+        klog_printf("kstuff-ng: license: %s has no license, but the %.*s license files are unreadable or full; left alone\n",
                     pkg.content_id, SERVICE_SIZE, pkg.content_id);
         goto out;
     }
@@ -358,7 +374,9 @@ static unsigned repair_tree(const char* dir, const char* file, unsigned depth)
     unsigned added = 0;
     if(!depth)
     {
-        snprintf(path, sizeof(path), "%s/%s", dir, file);
+        const int n = snprintf(path, sizeof(path), "%s/%s", dir, file);
+        if(n < 0 || (size_t)n >= sizeof(path))
+            return 0;
         return (unsigned)repair_package(path);
     }
     DIR* handle = opendir(dir);
@@ -368,7 +386,9 @@ static unsigned repair_tree(const char* dir, const char* file, unsigned depth)
     {
         if(entry->d_name[0] == '.')
             continue;
-        snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
+        const int n = snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
+        if(n < 0 || (size_t)n >= sizeof(path))
+            continue;
         added += repair_tree(path, file, depth - 1);
     }
     closedir(handle);
