@@ -281,11 +281,11 @@ int fpkg_keyed_set_ready(int keyed)
 
 static void retire(struct kstuff_fpkg_keyed_slot* slot, uint64_t from)
 {
+    if(!fpkg_keyed_advance(slot, from, FPKG_KEYED_RETIRED))
+        return;
     // setup's own error path put the index, and nothing shows whether stock freed it: better lose the pair until reboot.
     if(from == FPKG_KEYED_INDEXING)
         slot->keep_pair = 1;
-    if(!fpkg_keyed_advance(slot, from, FPKG_KEYED_RETIRED))
-        return;
     if(from == FPKG_KEYED_VERIFIED || from == FPKG_KEYED_INDEXING)
     {
         /*

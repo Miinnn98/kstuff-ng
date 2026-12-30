@@ -1320,7 +1320,7 @@ static void fpkg_log_stop(const struct fpkg_context *ctx, const char *what,
 /* True if an install run that did not finish left both hook words stock. */
 static int fpkg_key_unconnected(int result,
                                 const struct fpkg_bootstrap_result *stopped) {
-    if (result == FPKG_PATCH_FAILURE)
+    if (result == FPKG_PATCH_FAILURE || result == FPKG_PATCH_NO_REPLY)
         return 1;
     if (!stopped->restored || !stopped->status)
         return 0;
@@ -1479,6 +1479,11 @@ int fpkg_patch_run_target(const struct fpkg_patch_transport *transport,
         action != FPKG_PATCH_INSTALL &&
         action != FPKG_PATCH_MODE_PLAINTEXT_NOAUTH) {
         fpkg_logf(&ctx, "[!] fixed-VA A53 worker supports installation only");
+        return FPKG_PATCH_FAILURE;
+    }
+    if (transport->install_bootstrap && ctx.key_hook &&
+        !transport->run_bootstrap) {
+        fpkg_logf(&ctx, "[!] fixed-VA A53 key hook install requires run_bootstrap");
         return FPKG_PATCH_FAILURE;
     }
     if (fpkg_build_images(&ctx) != 0) {
